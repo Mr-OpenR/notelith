@@ -4,6 +4,27 @@
   "version": "0.1.0",
   "description": "Notelith: a free, open-source, local-first Markdown knowledge base.",
   "license": "MIT",
+  "author": "Mr.R and the Notelith contributors",
+  "homepage": "https://github.com/Mr-OpenR/notelith",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mr-OpenR/notelith.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Mr-OpenR/notelith/issues"
+  },
+  "keywords": [
+    "notes",
+    "markdown",
+    "knowledge-base",
+    "wiki",
+    "backlinks",
+    "zettelkasten",
+    "tauri",
+    "svelte",
+    "rtl",
+    "arabic"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite",

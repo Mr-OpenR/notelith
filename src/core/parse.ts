@@ -105,7 +105,7 @@ export function parseNote(text: string): NoteMeta {
 
     const h = HEADING.exec(masked);
     if (h) {
-      const [s, e] = h.indices![2];
+      const [s, e] = h.indices![2]!;
       headings.push({ level: h[1].length, text: line.slice(s, e).trim(), pos: { line: i, col: 0, offset: lineStart } });
     }
 

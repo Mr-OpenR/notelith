@@ -5,10 +5,12 @@ name: Release
 on:
   push:
     tags: ['v*']
-    branches: ['ci/**']
   workflow_dispatch:
 permissions:
   contents: write
+defaults:
+  run:
+    shell: bash
 jobs:
   build:
     strategy:
@@ -40,13 +42,16 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
       - run: npm ci
-      - run: npm test
+      - name: Tests
+        run: set -o pipefail; npm test 2>&1 | tee "$RUNNER_TEMP/test.log"
       - name: Licence allowlist and notices
-        shell: bash
         run: |
-          (cd src-tauri && cargo fetch)
-          npm run licenses
+          set -o pipefail
+          (cd src-tauri && cargo fetch) 2>&1 | tee "$RUNNER_TEMP/fetch.log"
+          npm run licenses 2>&1 | tee "$RUNNER_TEMP/licenses.log"
           npm run notices
+      - name: Compile app
+        run: set -o pipefail; npx tauri build --no-bundle ${{ matrix.args }} 2>&1 | tee "$RUNNER_TEMP/compile.log"
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -62,3 +67,6 @@ jobs:
           releaseDraft: false
           prerelease: ${{ github.ref_type != 'tag' }}
           args: ${{ matrix.args }}
+      - name: Show failure
+        if: failure()
+        run: for f in "$RUNNER_TEMP"/*.log; do .github/scripts/annotate-log.sh "$f"; done

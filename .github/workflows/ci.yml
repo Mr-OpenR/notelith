@@ -1,4 +1,5 @@
-# Runs on every push and pull request: tests, type checks, build and licence check.
+# Runs on every push to main and on pull requests: tests, type checks, build
+# and the licence allowlist.
 name: CI
 on:
   push:
@@ -6,6 +7,9 @@ on:
   pull_request:
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -16,8 +20,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
-      - run: npm run check
-      - run: npm run build
+      - name: Tests
+        run: set -o pipefail; npm test 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: Type check
+        run: set -o pipefail; npm run check 2>&1 | tee "$RUNNER_TEMP/check.log"
+      - name: Build
+        run: set -o pipefail; npm run build 2>&1 | tee "$RUNNER_TEMP/build.log"
       - name: Licence allowlist
-        run: npm run licenses
+        run: set -o pipefail; npm run licenses 2>&1 | tee "$RUNNER_TEMP/licenses.log"
+      - name: Show failure
+        if: failure()
+        run: for f in "$RUNNER_TEMP"/*.log; do .github/scripts/annotate-log.sh "$f"; done

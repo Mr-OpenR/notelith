@@ -79,11 +79,11 @@ export function setFrontmatterProperty(text: string, key: string, value: unknown
   if (!fm) {
     if (value === undefined) return text;
     const doc = parseDocument('');
-    doc.contents = doc.createNode({ [key]: value });
+    doc.contents = doc.createNode({ [key]: value }) as unknown as typeof doc.contents;
     return `---\n${doc.toString().trimEnd()}\n---\n${text}`;
   }
   const doc = parseDocument(fm.yaml);
-  if (!doc.contents) doc.contents = doc.createNode({});
+  if (!doc.contents) doc.contents = doc.createNode({}) as unknown as typeof doc.contents;
   if (value === undefined) doc.delete(key);
   else doc.set(key, value);
   let yaml = doc.toString().trimEnd();
