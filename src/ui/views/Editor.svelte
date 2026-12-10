@@ -3,7 +3,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { EditorSelection } from '@codemirror/state';
   import { EditorView } from '@codemirror/view';
-  import { app } from '../app.svelte';
+  import { app } from '../state.svelte';
   import { createEditor, toggleTaskAtCursor, type NoteEditor } from '../../editor/setup';
   import { extname } from '../../core/path';
   import { formatDate } from '../../core/dates';

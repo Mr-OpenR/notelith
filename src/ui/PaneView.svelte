@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
-  import { app, type Pane } from './app.svelte';
+  import { app, type Pane } from './state.svelte';
   import { t } from '../i18n/index.svelte';
   import { basename, isMarkdown, stem } from '../core/path';
   import { displayHotkey } from './commands';

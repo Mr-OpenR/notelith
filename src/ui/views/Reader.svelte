@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
-  import { app } from '../app.svelte';
+  import { app } from '../state.svelte';
   import { t } from '../../i18n/index.svelte';
   import { renderMarkdown, extractSection, bodyLineOffset } from '../../render/markdown';
   import { extname, isImage, isMarkdown, stem } from '../../core/path';

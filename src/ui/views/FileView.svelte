@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { app } from '../app.svelte';
+  import { app } from '../state.svelte';
   import { t } from '../../i18n/index.svelte';
   import { basename, extname, isImage } from '../../core/path';
   import Icon from '../Icon.svelte';

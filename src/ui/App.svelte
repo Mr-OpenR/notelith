@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { app } from './app.svelte';
+  import { app } from './state.svelte';
   import { handleGlobalKey } from './commands';
   import { i18n, setLanguage, t } from '../i18n/index.svelte';
   import Welcome from './Welcome.svelte';

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte';
-  import { app, type Modal } from '../app.svelte';
+  import { app, type Modal } from '../state.svelte';
   import { t } from '../../i18n/index.svelte';
   import { COMMANDS, displayHotkey } from '../commands';
   import { fuzzyMatch } from '../../core/search';

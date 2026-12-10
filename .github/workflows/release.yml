@@ -33,8 +33,10 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release v$version already exists, nothing to build."
+          # A release counts as done once its Windows installer is attached.
+          assets=$(gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)
+          if echo "$assets" | grep -q -- '-setup\.exe$' && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "Release v$version already has its installers, nothing to build."
             echo "release=false" >> "$GITHUB_OUTPUT"
           else
             echo "Building release v$version."

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { tick, untrack } from 'svelte';
-  import { app } from '../app.svelte';
+  import { app } from '../state.svelte';
   import { t } from '../../i18n/index.svelte';
   import { basename, dirname, isImage, isInside, isMarkdown, join, stem } from '../../core/path';
   import type { FileEntry } from '../../core/types';

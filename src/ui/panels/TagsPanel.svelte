@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
-  import { app } from '../app.svelte';
+  import { app } from '../state.svelte';
   import { t } from '../../i18n/index.svelte';
 
   interface TagNode {

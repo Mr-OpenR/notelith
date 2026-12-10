@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Every action the user can run from the command palette or a shortcut.
-import { app } from './app.svelte';
+import { app } from './state.svelte';
 import type { MessageKey } from '../i18n/en';
 import type { IconName } from './icons';
 

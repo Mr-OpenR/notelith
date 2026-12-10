@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { app, type MenuItem } from './app.svelte';
+  import { app, type MenuItem } from './state.svelte';
   import Icon from './Icon.svelte';
   import type { IconName } from './icons';
 

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { app, type Modal } from '../app.svelte';
+  import { app, type Modal } from '../state.svelte';
   import { t } from '../../i18n/index.svelte';
 
   let { modal }: { modal: Extract<Modal, { kind: 'prompt' }> } = $props();
