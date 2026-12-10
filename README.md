@@ -22,6 +22,32 @@ Notelith is a desktop app for writing notes and linking them together. Your note
 as ordinary `.md` files in a folder on your computer: no account, no cloud, no lock-in.
 Any text editor can open them, today or in twenty years.
 
+## About
+
+Notelith is free and open-source software released under the MIT License, so you can use
+it, study it, change it and share it. It is built with Tauri, Svelte and CodeMirror, and it
+runs on Windows, macOS and Linux. The interface is available in English and Arabic
+(right-to-left), and the app includes a built-in Settings → About page with the version,
+licence and links to the source code and third-party licences.
+
+Notelith is an independent project. It is not affiliated with, endorsed by or sponsored by
+Obsidian or Dynalist Inc. See [docs/COMPARISON.md](docs/COMPARISON.md) for an honest
+comparison with Obsidian.
+
+<div dir="rtl" align="right">
+
+### حول
+
+نوتليث برنامج مجاني ومفتوح المصدر مرخّص برخصة MIT، لذلك يمكنك استخدامه ودراسته وتعديله
+ومشاركته. بُني باستخدام Tauri وSvelte وCodeMirror، ويعمل على Windows وmacOS وLinux.
+واجهة البرنامج متوفرة بالإنجليزية والعربية (من اليمين إلى اليسار)، ويتضمن البرنامج صفحة
+«حول» داخل الإعدادات تعرض الإصدار والرخصة وروابط الشيفرة المصدرية وتراخيص الأطراف الأخرى.
+
+نوتليث مشروع مستقل، وليس تابعًا لـ Obsidian ولا لشركة Dynalist Inc. ولا معتمدًا منهما.
+للمقارنة الصريحة مع Obsidian راجع [docs/COMPARISON.md](docs/COMPARISON.md).
+
+</div>
+
 ## Download and install (Windows)
 
 1. Open the **[latest release](https://github.com/Mr-OpenR/notelith/releases/latest)**.
