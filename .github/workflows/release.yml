@@ -1,9 +1,14 @@
-# Builds installers for Windows, macOS and Linux and attaches them to a
-# GitHub Release. Runs when a version tag (v1.2.3) is pushed, or by hand from
-# the Actions tab ("Run workflow").
+# Builds installers for Windows, macOS and Linux and publishes them as a
+# GitHub Release named after the version in package.json.
+#
+# How to release: change "version" in package.json and src-tauri/tauri.conf.json
+# (and src-tauri/Cargo.toml), then push to main. If no release exists yet for
+# that version, this workflow builds one. You can also run it by hand from the
+# Actions tab ("Run workflow"), or push a tag such as v1.2.3.
 name: Release
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 permissions:
@@ -11,8 +16,34 @@ permissions:
 defaults:
   run:
     shell: bash
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$version already exists, nothing to build."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Building release v$version."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: version
+    if: needs.version.outputs.release == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -56,16 +87,27 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
-          releaseName: ${{ github.ref_type == 'tag' && format('Notelith {0}', github.ref_name) || format('Notelith test build {0}', github.run_number) }}
+          tagName: v${{ needs.version.outputs.version }}
+          releaseName: Notelith v${{ needs.version.outputs.version }}
           releaseBody: |
-            **Download for Windows:** `Notelith_*_x64-setup.exe` (recommended) or the `.msi`.
-            macOS: `.dmg` · Linux: `.AppImage` / `.deb` / `.rpm`.
+            ## Download
 
-            Windows may show "Windows protected your PC" because the app is not yet code-signed.
-            Click **More info → Run anyway**. Notelith is open source (MIT) and built from this repository by GitHub Actions.
+            | System | File |
+            | --- | --- |
+            | **Windows** (recommended) | `Notelith_${{ needs.version.outputs.version }}_x64-setup.exe` |
+            | Windows (MSI) | `Notelith_${{ needs.version.outputs.version }}_x64_en-US.msi` |
+            | macOS (Apple silicon and Intel) | `Notelith_${{ needs.version.outputs.version }}_universal.dmg` |
+            | Linux | `.AppImage`, `.deb` or `.rpm` |
+
+            **Windows:** run the setup file. It installs for your user only (no admin rights needed).
+            If you see "Windows protected your PC", click **More info → Run anyway**. This appears
+            because the app is not code-signed yet. Notelith is open source (MIT) and these files are
+            built from this repository by GitHub Actions.
+
+            What's inside: see the [README](https://github.com/${{ github.repository }}#features-v01)
+            and the [comparison with Obsidian](https://github.com/${{ github.repository }}/blob/main/docs/COMPARISON.md).
           releaseDraft: false
-          prerelease: ${{ github.ref_type != 'tag' }}
+          prerelease: false
           args: ${{ matrix.args }}
       - name: Show failure
         if: failure()
