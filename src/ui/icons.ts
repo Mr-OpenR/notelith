@@ -4,7 +4,7 @@ import {
   ArrowLeft, ArrowRight, BookOpen, ChevronDown, ChevronRight, Columns2, Copy, ExternalLink, File, FileImage, FilePlus,
   FileText, Folder, FolderOpen, FolderPlus, GitFork, Hash, Link, Link2Off, ListTree, Moon, PanelLeft, PanelRight,
   Pencil, Plus, Search, Settings, Sparkles, Sun, Trash2, Vault, X, CalendarDays, Command, Shuffle, ChevronsDownUp,
-  ArrowUpRight, FolderInput, RefreshCw, LayoutTemplate,
+  ArrowUpRight, FolderInput, RefreshCw, LayoutTemplate, Printer, FileDown, ClipboardCopy, FolderSearch, Link2,
 } from 'lucide';
 import type { IconNode } from 'lucide';
 
@@ -51,6 +51,11 @@ export const ICONS = {
   move: FolderInput,
   reload: RefreshCw,
   template: LayoutTemplate,
+  print: Printer,
+  exportFile: FileDown,
+  copyRich: ClipboardCopy,
+  revealSystem: FolderSearch,
+  appLink: Link2,
 } satisfies Record<string, IconNode>;
 
 export type IconName = keyof typeof ICONS;

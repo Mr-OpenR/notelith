@@ -54,6 +54,13 @@ export const COMMANDS: Command[] = [
     },
   },
   { id: 'copy-link', name: 'cmd.copyLink', icon: 'link', when: hasNote, run: () => void app.copyLink(app.activePath!) },
+  // Working with other apps
+  { id: 'copy-uri', name: 'cmd.copyUri', icon: 'appLink', when: hasNote, run: () => void app.copyNoteUri(app.activePath!) },
+  { id: 'copy-rich', name: 'cmd.copyRich', icon: 'copyRich', hotkey: 'Mod+Shift+C', when: hasNote, inEditor: true, run: () => void app.copyRichText(app.activePath!) },
+  { id: 'export-html', name: 'cmd.exportHtml', icon: 'exportFile', when: hasNote, run: () => void app.exportHtml(app.activePath!) },
+  { id: 'print', name: 'cmd.print', icon: 'print', hotkey: 'Mod+Shift+P', when: hasNote, inEditor: true, run: () => void app.printNote(app.activePath!) },
+  { id: 'reveal-system', name: 'cmd.revealSystem', icon: 'revealSystem', when: () => hasNote() && app.desktop, run: () => void app.revealInSystem(app.activePath!) },
+  { id: 'open-default', name: 'cmd.openDefault', icon: 'external', when: () => hasNote() && app.desktop, run: () => void app.openFileExternally(app.activePath!) },
   {
     id: 'theme', name: 'cmd.theme', icon: 'moon', inEditor: true,
     run: () => {

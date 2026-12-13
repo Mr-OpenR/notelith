@@ -6,12 +6,13 @@
 
 <p align="center">
   <b>Your notes, as plain Markdown files you own. Linked, searchable, private.</b><br>
-  Free and open source under the MIT License · Windows, macOS and Linux · English and العربية
+  Free and open source under the MIT License · Windows, macOS and Linux · English, العربية and 简体中文
 </p>
 
 <p align="center">
   <a href="https://github.com/Mr-OpenR/notelith/releases/latest"><b>⬇ Download</b></a> ·
   <a href="docs/COMPARISON.md">Notelith vs Obsidian</a> ·
+  <a href="docs/INTEGRATIONS.md">Use with other apps</a> ·
   <a href="#build-from-source">Build from source</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
@@ -62,7 +63,21 @@ rare PC that lacks it, the installer downloads it from Microsoft.
 
 **macOS:** download the `.dmg`. **Linux:** use the `.AppImage`, `.deb` or `.rpm`.
 
-## Features (v0.1)
+## What's new in v0.2
+
+- **Faster with big vaults.** The link index now updates only what changed: creating, deleting
+  or renaming a note in a 5,000-note vault went from about half a second to a few milliseconds,
+  and search is about 8 times faster. Vaults open with one native call for the whole folder
+  instead of one call per file, and the app starts with 38% less code to load.
+- **Works with other apps.** `notelith://` links to open, create and add to notes from a browser,
+  email, Teams, task managers or scripts; *Open with* and the command line; copy a note as
+  formatted text for Word and Outlook; export to HTML; print or save as PDF; show in Explorer.
+  See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+- **Chinese interface (简体中文)** next to English and Arabic, picked automatically from your system
+  language. Tags work right after Chinese text and punctuation, and word counts count each Chinese
+  character as one word.
+
+## Features
 
 **Your files, your folder**
 - Open any folder of Markdown files as a *vault*. Existing Obsidian vaults open unchanged.
@@ -97,8 +112,14 @@ rare PC that lacks it, the installer downloads it from Microsoft.
 - Templates (**Ctrl+Shift+T**) with `{{title}}`, `{{date}}`, `{{time}}` and `{{date:dddd D MMMM}}`.
 - Tabs, split panes, back and forward history, and open tabs restored on restart.
 - Light and dark themes, adjustable text size, readable line width.
-- **English and Arabic interface** with a fully mirrored right-to-left layout. Each line of a
-  note picks its own direction, so Arabic and English mix naturally.
+- **English, Arabic and Chinese interface**. Arabic gets a fully mirrored right-to-left layout. Each
+  line of a note picks its own direction, so Arabic, Chinese and English mix naturally.
+
+**Working with other apps** ([details](docs/INTEGRATIONS.md))
+- `notelith://` links open, create and add to notes from any app; **Copy Notelith link** makes one.
+- *Open with → Notelith* for `.md` files, and `notelith <folder or file>` from a terminal.
+- Copy a note as formatted text (**Ctrl+Shift+C**), export it as HTML, or print / save as PDF (**Ctrl+Shift+P**).
+- Open attachments in their default app and show files in Explorer, Finder or your file manager.
 
 | Reading view | Graph view | Arabic, dark theme |
 | --- | --- | --- |
@@ -124,6 +145,8 @@ renaming with link updates, templates, daily notes, settings, and the Arabic int
 | Close tab | Ctrl+W | ⌘W |
 | Rename note | F2 | F2 |
 | Back / forward | Alt+← / Alt+→ | ⌥← / ⌥→ |
+| Copy as formatted text | Ctrl+Shift+C | ⌘⇧C |
+| Print / save as PDF | Ctrl+Shift+P | ⌘⇧P |
 | Settings | Ctrl+, | ⌘, |
 
 Shortcuts use the physical key position, so they also work with an Arabic keyboard layout.
@@ -131,7 +154,7 @@ Shortcuts use the physical key position, so they also work with an Arabic keyboa
 ## Roadmap
 
 - **v0.2:** canvas boards (open [JSON Canvas](https://jsoncanvas.org) format), note properties editor,
-  local graph, PDF viewer, more languages.
+  local graph, PDF viewer, more languages. *(Done in v0.2: speed, integrations with other apps, Chinese.)*
 - **v0.3:** database views over note properties; **plugins with permissions**: each plugin
   declares what it needs (files, network, …), you approve it, and it runs in a sandbox.
 - **v0.4:** sync without lock-in (Git, and end-to-end encrypted sync you can host yourself),

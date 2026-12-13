@@ -1,8 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the Notelith window may do: read and write files in folders the user opens, show file dialogs, and open web links in the browser.",
-  "windows": ["main"],
+  "description": "What the Notelith window may do: read and write files in folders the user opens, show file dialogs, open web links in the browser, show files in the system file manager, and open non-program files in their default app.",
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "dialog:default",
@@ -22,7 +24,213 @@
     "fs:allow-unwatch",
     {
       "identifier": "fs:scope",
-      "allow": [{ "path": "**" }]
+      "allow": [
+        {
+          "path": "**"
+        }
+      ]
+    },
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [
+        {
+          "path": "**"
+        }
+      ],
+      "deny": [
+        {
+          "path": "**/*.exe"
+        },
+        {
+          "path": "**/*.EXE"
+        },
+        {
+          "path": "**/*.com"
+        },
+        {
+          "path": "**/*.COM"
+        },
+        {
+          "path": "**/*.bat"
+        },
+        {
+          "path": "**/*.BAT"
+        },
+        {
+          "path": "**/*.cmd"
+        },
+        {
+          "path": "**/*.CMD"
+        },
+        {
+          "path": "**/*.msi"
+        },
+        {
+          "path": "**/*.MSI"
+        },
+        {
+          "path": "**/*.msp"
+        },
+        {
+          "path": "**/*.MSP"
+        },
+        {
+          "path": "**/*.scr"
+        },
+        {
+          "path": "**/*.SCR"
+        },
+        {
+          "path": "**/*.pif"
+        },
+        {
+          "path": "**/*.PIF"
+        },
+        {
+          "path": "**/*.ps1"
+        },
+        {
+          "path": "**/*.PS1"
+        },
+        {
+          "path": "**/*.psm1"
+        },
+        {
+          "path": "**/*.PSM1"
+        },
+        {
+          "path": "**/*.vbs"
+        },
+        {
+          "path": "**/*.VBS"
+        },
+        {
+          "path": "**/*.vbe"
+        },
+        {
+          "path": "**/*.VBE"
+        },
+        {
+          "path": "**/*.js"
+        },
+        {
+          "path": "**/*.JS"
+        },
+        {
+          "path": "**/*.jse"
+        },
+        {
+          "path": "**/*.JSE"
+        },
+        {
+          "path": "**/*.wsf"
+        },
+        {
+          "path": "**/*.WSF"
+        },
+        {
+          "path": "**/*.wsh"
+        },
+        {
+          "path": "**/*.WSH"
+        },
+        {
+          "path": "**/*.hta"
+        },
+        {
+          "path": "**/*.HTA"
+        },
+        {
+          "path": "**/*.cpl"
+        },
+        {
+          "path": "**/*.CPL"
+        },
+        {
+          "path": "**/*.jar"
+        },
+        {
+          "path": "**/*.JAR"
+        },
+        {
+          "path": "**/*.lnk"
+        },
+        {
+          "path": "**/*.LNK"
+        },
+        {
+          "path": "**/*.reg"
+        },
+        {
+          "path": "**/*.REG"
+        },
+        {
+          "path": "**/*.sh"
+        },
+        {
+          "path": "**/*.SH"
+        },
+        {
+          "path": "**/*.bash"
+        },
+        {
+          "path": "**/*.BASH"
+        },
+        {
+          "path": "**/*.command"
+        },
+        {
+          "path": "**/*.COMMAND"
+        },
+        {
+          "path": "**/*.app"
+        },
+        {
+          "path": "**/*.APP"
+        },
+        {
+          "path": "**/*.dmg"
+        },
+        {
+          "path": "**/*.DMG"
+        },
+        {
+          "path": "**/*.pkg"
+        },
+        {
+          "path": "**/*.PKG"
+        },
+        {
+          "path": "**/*.run"
+        },
+        {
+          "path": "**/*.RUN"
+        },
+        {
+          "path": "**/*.appimage"
+        },
+        {
+          "path": "**/*.APPIMAGE"
+        },
+        {
+          "path": "**/*.deb"
+        },
+        {
+          "path": "**/*.DEB"
+        },
+        {
+          "path": "**/*.rpm"
+        },
+        {
+          "path": "**/*.RPM"
+        },
+        {
+          "path": "**/*.desktop"
+        },
+        {
+          "path": "**/*.DESKTOP"
+        }
+      ]
     }
   ]
 }

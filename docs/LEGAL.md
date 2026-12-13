@@ -40,6 +40,14 @@ CC0-1.0, Unlicense, Unicode-3.0, Unicode-DFS-2016, BSL-1.0, OFL-1.1 (fonts), Blu
 - **Never allowed:** GPL, LGPL, AGPL, SSPL or "source-available" code. Similar apps such as Joplin
   and Logseq are AGPL, so do not copy code from them.
 
+- **Desktop plugins added in v0.2:** `tauri-plugin-deep-link` and `tauri-plugin-single-instance`
+  (MIT or Apache-2.0, taken as MIT) for notelith:// links and *Open with*. Their new dependencies
+  are MIT, MIT-or-Apache-2.0, or CC0-1.0 (`tiny-keccak`, a public-domain dedication).
+- **Fonts:** none are bundled. Chinese and Arabic text use the fonts already on the system
+  (for example Microsoft YaHei and Segoe UI on Windows), so there is no font licence to follow.
+- **Translations:** the English, Arabic and Simplified Chinese interface text was written for
+  Notelith and is MIT like the rest of the code.
+
 ## Microsoft WebView2 (Windows)
 
 On Windows the app draws its window with Microsoft Edge WebView2, a component of Windows itself.

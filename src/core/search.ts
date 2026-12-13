@@ -2,6 +2,7 @@
 // Full-text search across notes, plus fuzzy matching for the quick switcher
 // and command palette.
 import { basename, stem } from './path';
+import { fold } from './text';
 import type { Vault } from './vault';
 
 export interface SearchHit {
@@ -44,30 +45,32 @@ export function parseQuery(input: string): Query {
   return q;
 }
 
-/** Remove accents so "cafe" finds "café", and Arabic diacritics so plain text finds vowelled text. */
-export function fold(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[̀-ًͯ-ٰٟ]/g, '')
-    .replace(/[إأآ]/g, 'ا')
-    .toLowerCase();
+export { fold } from './text';
+
+/** How often `term` occurs in `text`, counting at most `cap`. */
+function countUpTo(text: string, term: string, cap: number): number {
+  let n = 0;
+  for (let i = text.indexOf(term); i !== -1 && n < cap; i = text.indexOf(term, i + term.length)) n++;
+  return n;
 }
 
 export function searchVault(vault: Vault, input: string, limit = 200): SearchHit[] {
   const q = parseQuery(input);
   if (!q.terms.length && !q.tags.length && !q.paths.length && !q.files.length) return [];
-  const terms = q.terms.map(fold);
+  const terms = q.terms.map(fold).filter(Boolean);
   const tagged = q.tags.length ? new Set(q.tags.flatMap((t) => vault.notesWithTag(t))) : null;
   const hits: SearchHit[] = [];
 
   for (const path of vault.markdownFiles()) {
-    const lowerPath = path.toLowerCase();
     if (tagged && !tagged.has(path)) continue;
-    if (q.paths.some((p) => !lowerPath.includes(p))) continue;
-    if (q.files.some((f) => !basename(lowerPath).includes(f))) continue;
-    const text = vault.getCachedText(path);
-    if (text == null) continue;
-    const folded = fold(text);
+    if (q.paths.length || q.files.length) {
+      const lowerPath = path.toLowerCase();
+      if (q.paths.some((p) => !lowerPath.includes(p))) continue;
+      if (q.files.some((f) => !basename(lowerPath).includes(f))) continue;
+    }
+    // Folded text is cached per note, so typing a query does not re-fold the vault.
+    const folded = vault.getFoldedText(path);
+    if (folded == null) continue;
     const title = fold(stem(path));
     if (!terms.every((t) => folded.includes(t) || title.includes(t))) continue;
 
@@ -75,33 +78,38 @@ export function searchVault(vault: Vault, input: string, limit = 200): SearchHit
     for (const t of terms) {
       if (title === t) score += 50;
       else if (title.includes(t)) score += 20;
-      score += Math.min(10, folded.split(t).length - 1);
+      score += countUpTo(folded, t, 10);
     }
-    const lines: SearchHit['lines'] = [];
-    if (terms.length) {
-      const all = text.split('\n');
-      for (let i = 0; i < all.length && lines.length < 5; i++) {
-        const lf = fold(all[i]);
-        // Folding can change length for some scripts; only show ranges when it doesn't.
-        const sameLength = lf.length === all[i].length;
-        const ranges: [number, number][] = [];
-        for (const t of terms) {
-          let from = 0;
-          let idx: number;
-          while (t && (idx = lf.indexOf(t, from)) !== -1) {
-            if (sameLength) ranges.push([idx, idx + t.length]);
-            from = idx + t.length;
-            if (!sameLength) break;
-          }
-        }
-        if (ranges.length || (!sameLength && terms.some((t) => lf.includes(t)))) {
-          lines.push({ line: i, text: all[i], ranges: ranges.sort((a, b) => a[0] - b[0]) });
-        }
+    hits.push({ path, lines: [], score });
+  }
+  hits.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+  const top = hits.slice(0, limit);
+  // Matching lines are only worked out for the notes that are shown.
+  if (terms.length) for (const hit of top) hit.lines = matchingLines(vault, hit.path, terms);
+  return top;
+}
+
+function matchingLines(vault: Vault, path: string, terms: string[]): SearchHit['lines'] {
+  const text = vault.getCachedText(path) ?? '';
+  const folded = vault.getFoldedText(path) ?? '';
+  const all = text.split('\n');
+  // Folding never adds or removes line breaks, so line i of one is line i of the other.
+  const foldedLines = folded.split('\n');
+  const lines: SearchHit['lines'] = [];
+  for (let i = 0; i < all.length && lines.length < 5; i++) {
+    const lf = foldedLines[i] ?? '';
+    if (!terms.some((t) => lf.includes(t))) continue;
+    // Folding can change length for some scripts; only show ranges when it doesn't.
+    const sameLength = lf.length === all[i].length;
+    const ranges: [number, number][] = [];
+    if (sameLength) {
+      for (const t of terms) {
+        for (let idx = lf.indexOf(t); idx !== -1; idx = lf.indexOf(t, idx + t.length)) ranges.push([idx, idx + t.length]);
       }
     }
-    hits.push({ path, lines, score });
+    lines.push({ line: i, text: all[i], ranges: ranges.sort((a, b) => a[0] - b[0]) });
   }
-  return hits.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, limit);
+  return lines;
 }
 
 /**

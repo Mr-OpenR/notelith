@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import type { Lang } from '../i18n/index.svelte';
+import { languageFor, type Lang } from '../i18n/index.svelte';
 
 /** Settings for the app on this computer (kept in the app's local storage). */
 export interface AppSettings {
@@ -31,7 +31,7 @@ export interface VaultConfig {
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   theme: 'system',
-  lang: navigator.language?.toLowerCase().startsWith('ar') ? 'ar' : 'en',
+  lang: languageFor(navigator.language),
   fontSize: 16,
   readableWidth: true,
   defaultMode: 'edit',

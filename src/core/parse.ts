@@ -9,10 +9,12 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/d;
 const WIKILINK = /(!?)\[\[([^\[\]\n]+?)\]\]/g;
 const MDLINK = /(!?)\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\((<[^>\n]+>|[^()\s]+(?:\([^()\s]*\)[^()\s]*)*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?\)/g;
-const TAG = /(^|[\s(,;:!?"'])#([\p{L}\p{N}_\-/]+)/gu;
+const TAG = /(^|[\s(,;:!?"'，。、；：！？（）「」『』“”‘’])#([\p{L}\p{N}_\-/]+)/gu;
 const BLOCK_ID = /(?:^|\s)\^([A-Za-z0-9-]+)[ \t]*$/;
 const TASK = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\][ \t]+(.*)$/;
-const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu;
+// Each Chinese or Japanese character counts as one word (they are written without spaces).
+const CJK = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}';
+const WORD = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}])+(?:['’](?:(?![${CJK}])[\\p{L}\\p{N}])+)*`, 'gu');
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 /** Blank out `inline code` so nothing inside it is read as a link or tag. */
@@ -100,20 +102,23 @@ export function parseNote(text: string): NoteMeta {
       continue;
     }
 
-    const masked = maskInlineCode(line);
-    for (const w of masked.matchAll(WORD)) if (w) wordCount++;
+    // Cheap character checks skip the regular expressions a line cannot match.
+    const masked = line.includes('`') ? maskInlineCode(line) : line;
+    wordCount += masked.match(WORD)?.length ?? 0;
+    const hasHash = masked.includes('#');
+    const hasBracket = masked.includes('[');
 
-    const h = HEADING.exec(masked);
+    const h = hasHash ? HEADING.exec(masked) : null;
     if (h) {
       const [s, e] = h.indices![2]!;
       headings.push({ level: h[1].length, text: line.slice(s, e).trim(), pos: { line: i, col: 0, offset: lineStart } });
     }
 
-    scanWikiLinks(masked, i, lineStart, links);
+    if (hasBracket) scanWikiLinks(masked, i, lineStart, links);
 
     MDLINK.lastIndex = 0;
     let m: RegExpExecArray | null;
-    while ((m = MDLINK.exec(masked))) {
+    while (hasBracket && (m = MDLINK.exec(masked))) {
       const url = decodeMdTarget(m[3]);
       if (URL_SCHEME.test(url) || url.startsWith('#') || url.startsWith('//')) continue;
       const hash = url.indexOf('#');
@@ -130,20 +135,20 @@ export function parseNote(text: string): NoteMeta {
     }
 
     // Tags: skip anything inside a link so "[[Note#Heading]]" is not a tag.
-    const noLinks = masked.replace(WIKILINK, (s) => ' '.repeat(s.length)).replace(MDLINK, (s) => ' '.repeat(s.length));
+    const noLinks = !hasHash ? '' : hasBracket ? masked.replace(WIKILINK, (s) => ' '.repeat(s.length)).replace(MDLINK, (s) => ' '.repeat(s.length)) : masked;
     TAG.lastIndex = 0;
     let t: RegExpExecArray | null;
-    while ((t = TAG.exec(noLinks))) {
+    while (hasHash && (t = TAG.exec(noLinks))) {
       const tag = t[2].replace(/\/+$/, '');
       if (!tag || /^[\d/]+$/.test(tag)) continue; // "#123" is not a tag
       const col = t.index + t[1].length;
       tags.push({ tag, pos: { line: i, col, offset: lineStart + col } });
     }
 
-    const b = BLOCK_ID.exec(line);
+    const b = line.includes('^') ? BLOCK_ID.exec(line) : null;
     if (b) blocks[b[1]] = line.trim().startsWith('^') ? Math.max(bodyStart, i - 1) : i;
 
-    const task = TASK.exec(line);
+    const task = line.includes('[') ? TASK.exec(line) : null;
     if (task) tasks.push({ done: task[1] !== ' ', text: task[2], line: i });
   }
 

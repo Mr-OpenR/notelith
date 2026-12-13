@@ -56,7 +56,7 @@ export function noteCompletions(data: CompletionSourceData) {
     }
 
     // #tag (not a heading "# ", not inside a word)
-    const tag = /(^|[\s(,;])#([\p{L}\p{N}_\-/]*)$/u.exec(before);
+    const tag = /(^|[\s(,;，。、；：（])#([\p{L}\p{N}_\-/]*)$/u.exec(before);
     if (tag && (tag[2].length > 0 || ctx.explicit)) {
       const from = ctx.pos - tag[2].length;
       const options: Completion[] = data.tags().map((t) => ({ label: t.tag, detail: String(t.count), type: 'constant' }));

@@ -83,4 +83,18 @@ export class MemoryStore implements FileStore {
   async exists(path: string) {
     return this.nodes.has(normalize(path));
   }
+
+  async stat(path: string): Promise<FileEntry | null> {
+    const p = normalize(path);
+    const n = this.nodes.get(p);
+    if (!n) return null;
+    return n.kind === 'folder' ? { path: p, isFolder: true } : { path: p, isFolder: false, mtime: n.mtime, size: n.data.length };
+  }
+
+  async readTextMany(paths: string[]): Promise<(string | null)[]> {
+    return paths.map((p) => {
+      const n = this.nodes.get(normalize(p));
+      return n?.kind === 'file' ? dec.decode(n.data) : null;
+    });
+  }
 }

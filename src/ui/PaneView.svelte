@@ -6,7 +6,7 @@
   import { displayHotkey } from './commands';
   import Icon from './Icon.svelte';
   import NoteView from './views/NoteView.svelte';
-  import GraphView from './views/GraphView.svelte';
+  import { loadGraph } from './views/lazy';
 
   let { pane, index }: { pane: Pane; index: number } = $props();
 
@@ -63,7 +63,9 @@
             <NoteView {tab} visible={pane.active === i} paneIndex={index} />
           {/key}
         {:else if tab.kind === 'graph'}
-          <GraphView visible={pane.active === i} />
+          {#await loadGraph() then { default: GraphView }}
+            <GraphView visible={pane.active === i} />
+          {/await}
         {:else}
           <div class="loading">
             <Icon name="note" size={40} stroke={1.2} />

@@ -11,6 +11,10 @@ import { TauriStore, createVaultFolder, isTauri, pickFolder } from '../platform/
 import { DEFAULT_VAULT_CONFIG, loadAppSettings, saveAppSettings, type AppSettings, type VaultConfig } from './settings';
 import { setLanguage, t } from '../i18n/index.svelte';
 import type { MessageKey } from '../i18n/en';
+import { buildOpenUri, combineText, parseNotelithUri } from '../core/uri';
+import { invoke } from '@tauri-apps/api/core';
+import { save as saveDialog } from '@tauri-apps/plugin-dialog';
+import { writeTextFile } from '@tauri-apps/plugin-fs';
 
 export type TabKind = 'note' | 'graph' | 'empty';
 export interface Tab {
@@ -430,7 +434,8 @@ class AppState {
     if (!this.desktop || !this.vault) return;
     try {
       const { openPath } = await import('@tauri-apps/plugin-opener');
-      await openPath(`${this.vault.store.location.replace(/[\\/]+$/, '')}/${path}`);
+      const store = this.vault.store;
+      await openPath(store.absolutePath ? store.absolutePath(path) : `${store.location.replace(/[\\/]+$/, '')}/${path}`);
     } catch (err) {
       this.fail(err);
     }
@@ -606,13 +611,188 @@ class AppState {
 
   async reloadVault() {
     if (!this.vault) return;
-    await this.vault.refreshFromDisk(this.vault.markdownFiles());
+    await this.vault.refreshFromDisk([], { rereadAll: true });
     this.notify(t('notice.reloaded'));
   }
 
   openRandom() {
     const files = this.vault?.markdownFiles() ?? [];
     if (files.length) this.openFile(files[Math.floor(Math.random() * files.length)]);
+  }
+
+  // ------------------------------------------------------------ other apps
+
+  /**
+   * Handle what the system or another app handed over: file and folder paths
+   * (command line, "Open with", double-click on a .md file) and notelith:// links.
+   */
+  async handleLaunch(items: string[]) {
+    for (const item of items) {
+      try {
+        if (/^notelith:/i.test(item)) await this.handleUri(item);
+        else await this.openSystemPath(item);
+      } catch (err) {
+        this.fail(err);
+      }
+    }
+  }
+
+  /** Open a file or folder from anywhere on disk: its vault, then the note. */
+  async openSystemPath(abs: string) {
+    if (!this.desktop) return;
+    const target = await invoke<{ vault: string; file: string | null }>('resolve_open_target', { path: abs });
+    if (!(await this.ensureVault(target.vault))) return;
+    if (!target.file) return;
+    // A file created a moment ago may not be indexed yet.
+    if (!this.vault!.has(target.file)) await this.vault!.refreshFromDisk([target.file]);
+    if (this.vault!.has(target.file)) this.openFile(target.file, { where: this.tab.kind === 'empty' ? 'same' : 'tab' });
+  }
+
+  /** Make the vault named `ref` (its name or full path) the open one. No `ref` means the open vault. */
+  private async ensureVault(ref?: string): Promise<boolean> {
+    const same = (a: string, b: string) => {
+      const n = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+      return /^[A-Za-z]:/.test(a) ? n(a).toLowerCase() === n(b).toLowerCase() : n(a) === n(b);
+    };
+    if (!ref) {
+      if (!this.vault) this.notify(t('notice.noVaultOpen'));
+      return !!this.vault;
+    }
+    const current = this.vault?.store;
+    if (current && (current.name === ref || (current.location && same(current.location, ref)))) return true;
+    const known = this.settings.recentVaults.find((v) => v.name === ref || same(v.path, ref));
+    const path = known?.path ?? (/^([A-Za-z]:[\\/]|\/|\\\\)/.test(ref) ? ref : null);
+    if (!path || !this.desktop) {
+      this.notify(t('notice.vaultUnknown', { name: ref }));
+      return false;
+    }
+    await this.openPath(path);
+    return !!this.vault;
+  }
+
+  /** Run a notelith:// link (see src/core/uri.ts for what links can do). */
+  async handleUri(uri: string) {
+    const a = parseNotelithUri(uri);
+    if (!a) {
+      this.notify(t('notice.badLink'));
+      return;
+    }
+    if (a.action === 'open' && a.path) return this.openSystemPath(a.path);
+    if (!(await this.ensureVault(a.vault))) return;
+    const v = this.vault!;
+    switch (a.action) {
+      case 'open': {
+        if (!a.file) return;
+        const path = v.has(a.file) ? a.file : v.resolveLink(a.file.replace(/\.md$/i, ''), '');
+        if (!path) return this.notify(t('note.notFound', { name: a.file }));
+        const subpath = a.heading ?? (a.block ? '^' + a.block : undefined);
+        this.openFile(path, { where: this.tab.kind === 'empty' ? 'same' : 'tab', subpath, line: a.line });
+        return;
+      }
+      case 'new': {
+        const file = a.file ?? join(this.newNoteFolder(null), sanitizeFileName(t('note.untitled')) + '.md');
+        await this.flushAll();
+        let path: string;
+        if (v.has(file) && a.mode !== 'new') {
+          await v.write(file, combineText(await v.read(file), a.content, a.mode));
+          v.emit('file-changed', { path: file, external: true }); // refresh an open editor
+          path = file;
+        } else {
+          path = await v.create(file, a.content);
+        }
+        if (a.silent) this.notify(t('notice.savedTo', { path }));
+        else this.openFile(path, { where: this.tab.kind === 'empty' ? 'same' : 'tab', mode: 'edit' });
+        return;
+      }
+      case 'daily': {
+        await this.openDaily();
+        const path = this.activePath;
+        if (a.content && path) {
+          await this.flushAll();
+          await v.write(path, combineText(await v.read(path), a.content, 'append'));
+          v.emit('file-changed', { path, external: true });
+        }
+        return;
+      }
+      case 'search':
+        this.leftOpen = true;
+        this.leftTab = 'search';
+        this.searchQuery = a.query;
+        return;
+    }
+  }
+
+  /** A notelith:// link to a note, for pasting into email, chat, tasks or documents. */
+  async copyNoteUri(path: string) {
+    if (!this.vault) return;
+    try {
+      await navigator.clipboard.writeText(buildOpenUri(this.vault.name, path));
+      this.notify(t('notice.copied'));
+    } catch (err) {
+      this.fail(err);
+    }
+  }
+
+  /** Show a file or folder in Explorer / Finder / the Linux file manager. */
+  async revealInSystem(path: string) {
+    const store = this.vault?.store;
+    if (!this.desktop || !store?.absolutePath) return;
+    try {
+      const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
+      await revealItemInDir(store.absolutePath(path));
+    } catch (err) {
+      this.fail(err);
+    }
+  }
+
+  /** Copy a note as formatted text (pastes with headings, lists and images into Word, Outlook, Teams…). */
+  async copyRichText(path: string) {
+    if (!this.vault) return;
+    try {
+      await this.flushAll();
+      const { copyNoteAsRichText } = await import('../render/export');
+      await copyNoteAsRichText(this.vault, path);
+      this.notify(t('notice.copiedRich'));
+    } catch (err) {
+      this.fail(err);
+    }
+  }
+
+  /** Save a note as one self-contained HTML file that opens in any browser. */
+  async exportHtml(path: string) {
+    if (!this.vault) return;
+    try {
+      await this.flushAll();
+      const { noteToHtmlDocument } = await import('../render/export');
+      const html = await noteToHtmlDocument(this.vault, path, this.settings.lang);
+      const name = stem(path) + '.html';
+      if (this.desktop) {
+        const target = await saveDialog({ title: t('cmd.exportHtml'), defaultPath: name, filters: [{ name: 'HTML', extensions: ['html', 'htm'] }] });
+        if (!target) return;
+        await writeTextFile(target, html);
+        this.notify(t('notice.savedTo', { path: target }));
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+      }
+    } catch (err) {
+      this.fail(err);
+    }
+  }
+
+  /** Print a note, or save it as PDF from the print dialog. */
+  async printNote(path: string) {
+    if (!this.vault) return;
+    try {
+      await this.flushAll();
+      const { printNote } = await import('../render/export');
+      await printNote(this.vault, path);
+    } catch (err) {
+      this.fail(err);
+    }
   }
 
   // ------------------------------------------------------------ daily notes and templates

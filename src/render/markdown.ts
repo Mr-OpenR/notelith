@@ -43,7 +43,7 @@ function tagRule(state: StateInline, silent: boolean): boolean {
   const pos = state.pos;
   if (src.charCodeAt(pos) !== 0x23 /* # */) return false;
   const prev = pos === 0 ? ' ' : src[pos - 1];
-  if (!/[\s(,;:!?"']/.test(prev)) return false;
+  if (!/[\s(,;:!?"'，。、；：！？（）「」『』“”‘’]/.test(prev)) return false;
   const m = /^#([\p{L}\p{N}_\-/]+)/u.exec(src.slice(pos));
   if (!m || /^[\d/]+$/.test(m[1])) return false;
   if (!silent) {

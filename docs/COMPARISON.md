@@ -22,6 +22,9 @@ Obsidian has more features today.
 | Mobile apps | Planned | iOS and Android |
 | Built with | Tauri (Rust) + system web view, small installer (a few MB) | Electron (bundles its own Chromium) |
 | Arabic / right-to-left | Arabic interface and fully mirrored layout from day one; direction set per line | Right-to-left text supported |
+| Interface languages | English, Arabic, Simplified Chinese | Many (community translations) |
+| Links from other apps | `notelith://` open / new / append / daily / search | `obsidian://` URI |
+| Send to other apps | Copy as formatted text, HTML export, print / PDF | PDF export; more through plugins |
 | Maturity | New (first release December 2026) | Mature (since 2020), very large community |
 
 ## Features

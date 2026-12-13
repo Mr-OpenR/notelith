@@ -2,8 +2,13 @@
 // The vault: every file in the user's folder, plus an index of what each
 // Markdown note links to. It keeps backlinks up to date and rewrites links
 // when notes are renamed or moved.
+//
+// Speed: the link index is updated incrementally. When a file is created,
+// deleted or renamed, only the notes whose links could point to it are
+// resolved again (see `linkKey`), instead of every link in the vault.
 import { Emitter } from './emitter';
 import { parseNote } from './parse';
+import { fold } from './text';
 import { basename, dirname, extname, isInside, isMarkdown, join, normalize, relative, stem } from './path';
 import type { FileEntry, FileStore, LinkRef, NoteMeta } from './types';
 
@@ -30,13 +35,46 @@ export interface Mention {
   text: string;
 }
 
+export interface RefreshOptions {
+  /** Read every note again, even if its modified time did not change. */
+  rereadAll?: boolean;
+}
+
 /** Folder for app settings inside a vault. */
 export const CONFIG_DIR = '.notelith';
 /** Deleted files go here so they can be recovered. */
 export const TRASH_DIR = '.trash';
 
-function isHiddenPath(path: string): boolean {
+/** Above this many moved files, a rename rebuilds the whole index (simpler, and just as fast). */
+const INCREMENTAL_RENAME_LIMIT = 200;
+/** Notes read per call when the store can read many files at once. */
+const READ_CHUNK = 400;
+/** Notes read at the same time when the store reads one file per call. */
+const READ_PARALLEL = 24;
+
+export function isHiddenPath(path: string): boolean {
   return path.split('/').some((seg) => seg.startsWith('.'));
+}
+
+/**
+ * The part of a link target that decides which files it can point to: the
+ * last path segment, lower-cased, without a Markdown extension. "Folder/My
+ * Note.md" and "my note" share the key "my note". A file's key is worked out
+ * the same way, so when a file appears or disappears only the notes whose
+ * links share its key need to be resolved again.
+ */
+export function linkKey(target: string): string {
+  return linkKeysOf(target)[0];
+}
+
+/** Keys to index a link under: "Note.md" can mean "Note.md" or a note literally named "Note.md.md". */
+function linkKeysOf(target: string): string[] {
+  const t = target.trim();
+  let base = t.slice(Math.max(t.lastIndexOf('/'), t.lastIndexOf('\\')) + 1);
+  if (base === '' || base === '.' || base === '..') base = basename(normalize(t));
+  const full = base.toLowerCase();
+  const short = full.replace(/\.(md|markdown)$/, '');
+  return full === short ? [full] : [short, full];
 }
 
 function bump(map: Map<string, Map<string, number>>, a: string, b: string) {
@@ -45,13 +83,30 @@ function bump(map: Map<string, Map<string, number>>, a: string, b: string) {
   inner.set(b, (inner.get(b) ?? 0) + 1);
 }
 
+function addTo(map: Map<string, string[]>, key: string, path: string) {
+  const list = map.get(key);
+  if (list) list.push(path);
+  else map.set(key, [path]);
+}
+
+function removeFrom(map: Map<string, string[]>, key: string, path: string) {
+  const list = map.get(key);
+  if (!list) return;
+  const i = list.lastIndexOf(path);
+  if (i !== -1) list.splice(i, 1);
+  if (!list.length) map.delete(key);
+}
+
 export class Vault extends Emitter<VaultEvents> {
   readonly store: FileStore;
-  /** Every visible file and folder, keyed by path. */
+  /** Every visible file and folder, keyed by path. Read-only for callers. */
   readonly files = new Map<string, FileEntry>();
   private meta = new Map<string, NoteMeta>();
   private content = new Map<string, string>();
-  private lowerPath = new Map<string, string>();
+  /** Accent-folded, lower-cased note text for search; filled on first use. */
+  private foldedText = new Map<string, string>();
+  /** Lower-cased path -> paths (more than one only on case-sensitive disks). */
+  private byLowerPath = new Map<string, string[]>();
   private byStem = new Map<string, string[]>();
   private byFileName = new Map<string, string[]>();
   private byAlias = new Map<string, string[]>();
@@ -60,6 +115,18 @@ export class Vault extends Emitter<VaultEvents> {
   /** source note -> link text that matches no file -> count */
   readonly unresolved = new Map<string, Map<string, number>>();
   private backlinkIndex = new Map<string, Set<string>>();
+  /** link key -> notes that have a link with that key */
+  private linkKeyIndex = new Map<string, Set<string>>();
+  /** note -> the link keys it uses (to undo `linkKeyIndex` entries) */
+  private sourceKeys = new Map<string, string[]>();
+  /** Cache of link resolutions, keyed by source folder and link text. Cleared when names change. */
+  private resolveMemo = new Map<string, string | null>();
+  /** Sorted Markdown paths and folder listings, rebuilt on demand after files change. */
+  private mdList: string[] | null = null;
+  private childIndex: Map<string, FileEntry[]> | null = null;
+  private tagCache: { version: number; counts: Map<string, number> } | null = null;
+  /** Bumped every time the index changes. */
+  version = 0;
   /** Writes we made ourselves, so the file watcher can ignore their echo. */
   private recentWrites = new Map<string, number>();
 
@@ -79,6 +146,8 @@ export class Vault extends Emitter<VaultEvents> {
     this.files.clear();
     this.meta.clear();
     this.content.clear();
+    this.foldedText.clear();
+    this.touchFiles();
     for (const e of entries) {
       const path = normalize(e.path);
       if (!path || isHiddenPath(path)) continue;
@@ -86,32 +155,53 @@ export class Vault extends Emitter<VaultEvents> {
     }
     const notes = this.markdownFiles();
     let done = 0;
-    const batch = 24;
-    for (let i = 0; i < notes.length; i += batch) {
-      await Promise.all(
-        notes.slice(i, i + batch).map(async (p) => {
-          try {
-            const text = await this.store.readText(p);
-            this.content.set(p, text);
-            this.meta.set(p, parseNote(text));
-          } catch (err) {
-            console.warn('[notelith] could not read', p, err);
-          }
-          done++;
-        }),
-      );
-      onProgress?.(done, notes.length);
+    const accept = (p: string, text: string | null) => {
+      if (text === null) console.warn('[notelith] could not read', p);
+      else {
+        this.content.set(p, text);
+        this.meta.set(p, parseNote(text));
+      }
+      done++;
+    };
+    if (this.store.readTextMany) {
+      for (let i = 0; i < notes.length; i += READ_CHUNK) {
+        const chunk = notes.slice(i, i + READ_CHUNK);
+        const texts = await this.store.readTextMany(chunk);
+        chunk.forEach((p, j) => accept(p, texts[j] ?? null));
+        onProgress?.(done, notes.length);
+      }
+    } else {
+      for (let i = 0; i < notes.length; i += READ_PARALLEL) {
+        await Promise.all(
+          notes.slice(i, i + READ_PARALLEL).map(async (p) => {
+            let text: string | null = null;
+            try {
+              text = await this.store.readText(p);
+            } catch (err) {
+              console.warn('[notelith] could not read', p, err);
+            }
+            accept(p, text);
+          }),
+        );
+        onProgress?.(done, notes.length);
+      }
     }
     this.rebuildNames();
     this.resolveAll();
     this.emit('loaded', { fileCount: this.files.size });
-    this.emit('index-changed', {});
+    this.changed();
   }
 
   // ---------------------------------------------------------------- queries
 
+  /** Every Markdown note, sorted by path. Do not modify the returned array. */
   markdownFiles(): string[] {
-    return [...this.files.values()].filter((f) => !f.isFolder && isMarkdown(f.path)).map((f) => f.path).sort();
+    if (!this.mdList) {
+      this.mdList = [];
+      for (const f of this.files.values()) if (!f.isFolder && isMarkdown(f.path)) this.mdList.push(f.path);
+      this.mdList.sort();
+    }
+    return this.mdList;
   }
 
   allFiles(): FileEntry[] {
@@ -126,13 +216,23 @@ export class Vault extends Emitter<VaultEvents> {
     return path === '' || this.files.get(path)?.isFolder === true;
   }
 
-  /** Children of a folder ("" for the root), folders first, then by name. */
+  /** Children of a folder ("" for the root), folders first, then by name. Do not modify the returned array. */
   children(folder: string): FileEntry[] {
-    const out: FileEntry[] = [];
-    for (const f of this.files.values()) if (dirname(f.path) === folder) out.push(f);
-    return out.sort((a, b) =>
-      a.isFolder !== b.isFolder ? (a.isFolder ? -1 : 1) : basename(a.path).localeCompare(basename(b.path), undefined, { numeric: true, sensitivity: 'base' }),
-    );
+    if (!this.childIndex) {
+      const index = new Map<string, FileEntry[]>();
+      for (const f of this.files.values()) {
+        const parent = dirname(f.path);
+        const list = index.get(parent);
+        if (list) list.push(f);
+        else index.set(parent, [f]);
+      }
+      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+      for (const list of index.values()) {
+        list.sort((a, b) => (a.isFolder !== b.isFolder ? (a.isFolder ? -1 : 1) : collator.compare(basename(a.path), basename(b.path))));
+      }
+      this.childIndex = index;
+    }
+    return this.childIndex.get(folder) ?? [];
   }
 
   getMeta(path: string): NoteMeta | null {
@@ -142,6 +242,18 @@ export class Vault extends Emitter<VaultEvents> {
   /** Cached text of a note (Markdown files only). */
   getCachedText(path: string): string | null {
     return this.content.get(path) ?? null;
+  }
+
+  /** Lower-cased, accent-folded text of a note, cached until the note changes. Used by search. */
+  getFoldedText(path: string): string | null {
+    let folded = this.foldedText.get(path);
+    if (folded === undefined) {
+      const text = this.content.get(path);
+      if (text === undefined) return null;
+      folded = fold(text);
+      this.foldedText.set(path, folded);
+    }
+    return folded;
   }
 
   async read(path: string): Promise<string> {
@@ -155,28 +267,48 @@ export class Vault extends Emitter<VaultEvents> {
   }
 
   /** Find the file a link points to, the same way for every part of the app. */
-  resolveLink(target: string, sourcePath: string): string | null {
-    let t = target.trim();
-    if (!t) return this.files.has(sourcePath) ? sourcePath : null;
-    t = normalize(t);
+  resolveLink(target: string, sourcePath: string, sourceDir = dirname(sourcePath)): string | null {
+    if (!target.trim()) return this.files.has(sourcePath) ? sourcePath : null;
+    const key = sourceDir + '\u0000' + target;
+    const memo = this.resolveMemo.get(key);
+    if (memo !== undefined) return memo;
+    const hit = this.resolveUncached(target, sourcePath);
+    if (this.resolveMemo.size > 200_000) this.resolveMemo.clear();
+    this.resolveMemo.set(key, hit);
+    return hit;
+  }
+
+  private pathFor(lower: string): string | null {
+    const list = this.byLowerPath.get(lower);
+    if (!list) return null;
+    return list.length === 1 ? list[0] : list.reduce((a, b) => (b < a ? b : a));
+  }
+
+  private resolveUncached(target: string, sourcePath: string): string | null {
+    const raw = target.trim();
+    const t = normalize(raw);
     const lower = t.toLowerCase();
     const sourceDir = dirname(sourcePath);
-    const tryPath = (p: string) => this.lowerPath.get(p.toLowerCase()) ?? null;
-    const isFile = (p: string | null) => (p && !this.files.get(p)?.isFolder ? p : null);
-
-    const relativeStyle = target.trim().startsWith('./') || target.trim().startsWith('../');
-    const inSourceDir = () => {
-      const rel = join(sourceDir, target.trim());
-      return isFile(tryPath(rel)) ?? isFile(tryPath(rel + '.md'));
+    const fileAt = (lowerPath: string) => {
+      const p = this.pathFor(lowerPath);
+      return p && !this.files.get(p)?.isFolder ? p : null;
     };
-    const fromRoot = () => isFile(tryPath(t)) ?? isFile(tryPath(t + '.md'));
+    // A bare name ("Note") needs no path clean-up, which keeps the common case fast.
+    const simple = !raw.includes('/') && !raw.includes('\\') && raw !== '.' && raw !== '..';
+    const hasSlash = t.includes('/');
+    const relativeStyle = raw.startsWith('./') || raw.startsWith('../');
+    const inSourceDir = () => {
+      const rel = simple ? (sourceDir ? sourceDir.toLowerCase() + '/' + lower : lower) : join(sourceDir, raw).toLowerCase();
+      return fileAt(rel) ?? fileAt(rel + '.md');
+    };
+    const fromRoot = () => fileAt(lower) ?? fileAt(lower + '.md');
 
     // 1. "./x" and "../x" are relative to the note's folder; a bare name
     //    prefers a file in the same folder; a path is read from the vault root.
-    let hit = relativeStyle ? inSourceDir() : t.includes('/') ? fromRoot() ?? inSourceDir() : inSourceDir() ?? fromRoot();
+    const hit = relativeStyle ? inSourceDir() : hasSlash ? (fromRoot() ?? inSourceDir()) : (inSourceDir() ?? fromRoot());
     if (hit) return hit;
     // 2. A partial path ("Folder/Note") that ends a longer path.
-    if (t.includes('/') && !relativeStyle) {
+    if (hasSlash && !relativeStyle) {
       const ends = [...this.files.keys()].filter((p) => {
         const pl = p.toLowerCase();
         return !this.files.get(p)!.isFolder && (pl.endsWith('/' + lower) || pl.endsWith('/' + lower + '.md'));
@@ -184,13 +316,15 @@ export class Vault extends Emitter<VaultEvents> {
       if (ends.length) return this.pickClosest(ends, sourceDir);
     }
     // 3. Just a name: match notes by name, other files by full file name.
-    const name = basename(lower);
-    const candidates = [
-      ...(this.byStem.get(name) ?? []),
-      ...(this.byStem.get(name.replace(/\.(md|markdown)$/, '')) ?? []),
-      ...(this.byFileName.get(name) ?? []),
-    ].filter((p, i, arr) => arr.indexOf(p) === i);
-    if (!t.includes('/') && candidates.length) return this.pickClosest(candidates, sourceDir);
+    if (!hasSlash) {
+      const name = basename(lower);
+      const short = name.replace(/\.(md|markdown)$/, '');
+      const lists = [this.byStem.get(name), short !== name ? this.byStem.get(short) : undefined, this.byFileName.get(name)].filter(
+        (l): l is string[] => !!l?.length,
+      );
+      if (lists.length === 1) return this.pickClosest(lists[0], sourceDir);
+      if (lists.length > 1) return this.pickClosest([...new Set(lists.flat())], sourceDir);
+    }
     // 4. Aliases from frontmatter.
     const alias = this.byAlias.get(lower);
     if (alias?.length) return this.pickClosest(alias, sourceDir);
@@ -199,8 +333,9 @@ export class Vault extends Emitter<VaultEvents> {
 
   private pickClosest(paths: string[], sourceDir: string): string {
     if (paths.length === 1) return paths[0];
+    // Ties are broken by path, so the answer never depends on the order files were added in.
     const same = paths.filter((p) => dirname(p) === sourceDir);
-    if (same.length) return same[0];
+    if (same.length) return same.length === 1 ? same[0] : same.reduce((a, b) => (b < a ? b : a));
     return [...paths].sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length || a.localeCompare(b))[0];
   }
 
@@ -237,17 +372,21 @@ export class Vault extends Emitter<VaultEvents> {
     const out: Mention[] = [];
     for (const [source, text] of this.content) {
       if (source === path) continue;
+      // Cheap test on the whole note first; most notes never mention the name.
+      if (!re.test(text)) continue;
       const lines = text.split('\n');
       for (let i = 0; i < lines.length; i++) {
         const plain = lines[i].replace(/!?\[\[[^\]]*\]\]/g, ' ').replace(/\[[^\]]*\]\([^)]*\)/g, ' ');
         if (re.test(plain)) out.push({ source, line: i, text: lines[i].trim() });
       }
+      if (out.length >= 500) break;
     }
     return out.slice(0, 500);
   }
 
-  /** Every tag with the number of notes that use it. */
+  /** Every tag with the number of notes that use it. Cached until the index changes. */
   tagCounts(): Map<string, number> {
+    if (this.tagCache?.version === this.version) return this.tagCache.counts;
     const counts = new Map<string, number>();
     for (const meta of this.meta.values()) {
       const seen = new Set<string>();
@@ -255,6 +394,7 @@ export class Vault extends Emitter<VaultEvents> {
       for (const t of meta.frontmatterTags) seen.add(t.toLowerCase());
       for (const t of seen) counts.set(t, (counts.get(t) ?? 0) + 1);
     }
+    this.tagCache = { version: this.version, counts };
     return counts;
   }
 
@@ -279,36 +419,38 @@ export class Vault extends Emitter<VaultEvents> {
   /** A free path like "Folder/Untitled 2.md" based on the one you want. */
   availablePath(desired: string): string {
     const path = normalize(desired);
-    if (!this.lowerPath.has(path.toLowerCase())) return path;
+    if (!this.byLowerPath.has(path.toLowerCase())) return path;
     const dir = dirname(path);
     const ext = extname(path);
     const base = stem(path);
     for (let n = 1; ; n++) {
       const candidate = join(dir, `${base} ${n}${ext ? '.' + ext : ''}`);
-      if (!this.lowerPath.has(candidate.toLowerCase())) return candidate;
+      if (!this.byLowerPath.has(candidate.toLowerCase())) return candidate;
     }
   }
 
   private markWritten(path: string) {
     this.recentWrites.set(path, Date.now());
+    if (this.recentWrites.size > 500) {
+      const old = Date.now() - 10_000;
+      for (const [p, t] of this.recentWrites) if (t < old) this.recentWrites.delete(p);
+    }
   }
 
   private async ensureFolder(folder: string) {
     if (!folder || this.files.get(folder)?.isFolder) return;
     await this.ensureFolder(dirname(folder));
     if (!(await this.store.exists(folder))) await this.store.mkdir(folder);
-    this.files.set(folder, { path: folder, isFolder: true });
-    this.lowerPath.set(folder.toLowerCase(), folder);
+    this.addEntry({ path: folder, isFolder: true });
   }
 
   async createFolder(path: string): Promise<string> {
     const p = this.availablePath(path);
     await this.ensureFolder(dirname(p));
     await this.store.mkdir(p);
-    this.files.set(p, { path: p, isFolder: true });
-    this.lowerPath.set(p.toLowerCase(), p);
+    this.addEntry({ path: p, isFolder: true });
     this.emit('file-created', { path: p });
-    this.emit('index-changed', {});
+    this.changed();
     return p;
   }
 
@@ -318,15 +460,10 @@ export class Vault extends Emitter<VaultEvents> {
     await this.ensureFolder(dirname(p));
     this.markWritten(p);
     await this.store.writeText(p, text);
-    this.files.set(p, { path: p, isFolder: false, mtime: Date.now(), size: text.length });
-    if (isMarkdown(p)) {
-      this.content.set(p, text);
-      this.meta.set(p, parseNote(text));
-    }
-    this.rebuildNames();
-    this.resolveAll();
+    if (isMarkdown(p)) this.setText(p, text);
+    this.addEntry({ path: p, isFolder: false, mtime: Date.now(), size: text.length });
     this.emit('file-created', { path: p });
-    this.emit('index-changed', {});
+    this.changed();
     return p;
   }
 
@@ -335,11 +472,9 @@ export class Vault extends Emitter<VaultEvents> {
     await this.ensureFolder(dirname(p));
     this.markWritten(p);
     await this.store.writeBinary(p, data);
-    this.files.set(p, { path: p, isFolder: false, mtime: Date.now(), size: data.length });
-    this.rebuildNames();
-    this.resolveAll();
+    this.addEntry({ path: p, isFolder: false, mtime: Date.now(), size: data.length });
     this.emit('file-created', { path: p });
-    this.emit('index-changed', {});
+    this.changed();
     return p;
   }
 
@@ -349,25 +484,35 @@ export class Vault extends Emitter<VaultEvents> {
     this.markWritten(path);
     await this.store.writeText(path, text);
     const existed = this.files.has(path);
-    this.files.set(path, { path, isFolder: false, mtime: Date.now(), size: text.length });
-    if (!existed) this.lowerPath.set(path.toLowerCase(), path);
-    this.applyText(path, text);
-    this.emit(existed ? 'file-changed' : 'file-created', existed ? { path, external: false } : { path });
+    if (existed) {
+      this.files.set(path, { path, isFolder: false, mtime: Date.now(), size: text.length });
+      this.applyText(path, text);
+      this.emit('file-changed', { path, external: false });
+    } else {
+      await this.ensureFolder(dirname(path));
+      if (isMarkdown(path)) this.setText(path, text);
+      this.addEntry({ path, isFolder: false, mtime: Date.now(), size: text.length });
+      this.emit('file-created', { path });
+    }
+    this.changed();
   }
 
+  /** New text for a note that is already indexed. */
   private applyText(path: string, text: string) {
     if (!isMarkdown(path)) return;
     const before = this.meta.get(path);
-    this.content.set(path, text);
-    const meta = parseNote(text);
-    this.meta.set(path, meta);
-    if ((before?.aliases ?? []).join('\u0000') !== meta.aliases.join('\u0000')) {
-      this.rebuildNames();
-      this.resolveAll();
-    } else {
+    this.setText(path, text);
+    const after = this.meta.get(path)!;
+    const oldAliases = before?.aliases ?? [];
+    if (oldAliases.join('\u0000') === after.aliases.join('\u0000')) {
       this.resolveOne(path);
+      return;
     }
-    this.emit('index-changed', {});
+    // Aliases changed: other notes may now point here, or no longer do.
+    for (const a of oldAliases) removeFrom(this.byAlias, a.toLowerCase(), path);
+    for (const a of after.aliases) addTo(this.byAlias, a.toLowerCase(), path);
+    this.resolveMemo.clear();
+    this.reresolve([...oldAliases, ...after.aliases].map(linkKey), [path]);
   }
 
   /**
@@ -390,11 +535,19 @@ export class Vault extends Emitter<VaultEvents> {
       if (isInside(p, from)) moved.set(p, to + p.slice(from.length));
     }
 
-    // Work out link edits with the index as it is now.
+    // Work out link edits with the index as it is now. Only notes that link
+    // to a moved file (or that move themselves) can need edits.
     type Edit = { link: LinkRef; newTarget: string };
     const edits = new Map<string, Edit[]>(); // keyed by the source's NEW path
     if (updateLinks) {
-      for (const [source, meta] of this.meta) {
+      const sources = new Set<string>();
+      for (const old of moved.keys()) {
+        for (const s of this.backlinkIndex.get(old) ?? []) sources.add(s);
+        if (this.meta.has(old)) sources.add(old);
+      }
+      for (const source of sources) {
+        const meta = this.meta.get(source);
+        if (!meta) continue;
         const newSource = moved.get(source) ?? source;
         for (const link of meta.links) {
           const target = this.resolveLink(link.target, source);
@@ -415,23 +568,38 @@ export class Vault extends Emitter<VaultEvents> {
     this.markWritten(to);
     await this.store.rename(from, to);
 
+    const incremental = moved.size <= INCREMENTAL_RENAME_LIMIT;
+    const keys = new Set<string>();
+    const extra = new Set<string>();
+
     // Re-key everything under the new paths.
     for (const [oldP, newP] of moved) {
       const e = this.files.get(oldP)!;
-      this.files.delete(oldP);
-      this.files.set(newP, { ...e, path: newP });
       const c = this.content.get(oldP);
-      if (c !== undefined) {
-        this.content.delete(oldP);
-        this.content.set(newP, c);
-      }
       const m = this.meta.get(oldP);
+      if (incremental) {
+        for (const k of this.namesOf(oldP)) keys.add(k);
+        this.removeNames(oldP);
+      }
+      this.files.delete(oldP);
+      this.content.delete(oldP);
+      this.foldedText.delete(oldP);
+      this.meta.delete(oldP);
+      if (incremental) this.resolveOne(oldP); // drops its old outgoing links
+      this.files.set(newP, { ...e, path: newP });
+      if (c !== undefined) this.content.set(newP, c);
       if (m) {
-        this.meta.delete(oldP);
         this.meta.set(newP, m);
+        extra.add(newP);
+      }
+      if (incremental) {
+        this.addNames(newP);
+        for (const k of this.namesOf(newP)) keys.add(k);
       }
     }
-    this.rebuildNames();
+    this.touchFiles();
+    this.resolveMemo.clear();
+    if (!incremental) this.rebuildNames();
 
     // Apply the link edits now that names are known at the new locations.
     for (const [source, list] of edits) {
@@ -445,14 +613,19 @@ export class Vault extends Emitter<VaultEvents> {
       if (out !== text) {
         this.markWritten(source);
         await this.store.writeText(source, out);
-        this.content.set(source, out);
-        this.meta.set(source, parseNote(out));
+        this.setText(source, out);
+        extra.add(source);
       }
     }
 
-    this.resolveAll();
+    if (incremental) {
+      this.reresolve(keys, extra);
+      for (const oldP of moved.keys()) if (!this.backlinkIndex.get(oldP)?.size) this.backlinkIndex.delete(oldP);
+    } else {
+      this.resolveAll();
+    }
     this.emit('file-renamed', { from, to });
-    this.emit('index-changed', {});
+    this.changed();
     return to;
   }
 
@@ -492,17 +665,9 @@ export class Vault extends Emitter<VaultEvents> {
   }
 
   private forget(path: string) {
-    for (const p of [...this.files.keys()]) {
-      if (isInside(p, path)) {
-        this.files.delete(p);
-        this.content.delete(p);
-        this.meta.delete(p);
-      }
-    }
-    this.rebuildNames();
-    this.resolveAll();
+    this.removeEntries([...this.files.keys()].filter((p) => isInside(p, path)));
     this.emit('file-deleted', { path });
-    this.emit('index-changed', {});
+    this.changed();
   }
 
   // ---------------------------------------------------------- outside edits
@@ -510,53 +675,149 @@ export class Vault extends Emitter<VaultEvents> {
   /**
    * Bring the index up to date after files changed outside the app
    * (another editor, a sync tool). Safe to call often.
+   *
+   * With `hints` (paths the file watcher reported), only those paths are
+   * checked when the store can look at single files. Otherwise the whole
+   * folder is listed again and compared by modified time.
    */
-  async refreshFromDisk(hints: string[] = []): Promise<string[]> {
-    const forced = new Set(hints.map(normalize));
+  async refreshFromDisk(hints: string[] = [], options: RefreshOptions = {}): Promise<string[]> {
+    const visible = [...new Set(hints.map(normalize))].filter((p) => p && !isHiddenPath(p));
+    // Only hidden files changed (a Git commit, our own settings): nothing to do.
+    if (hints.length && !visible.length && !options.rereadAll) return [];
+    if (visible.length && !options.rereadAll && this.store.stat) {
+      const quick = await this.refreshPaths(visible);
+      if (quick) return quick;
+    }
+    return this.refreshAll(new Set(visible), options.rereadAll === true);
+  }
+
+  /** Check just these paths. Returns null when a full listing is needed (a new or removed folder). */
+  private async refreshPaths(paths: string[]): Promise<string[] | null> {
+    const added: FileEntry[] = [];
+    const removed: string[] = [];
+    const toRead: string[] = [];
+    const now = Date.now();
+    for (const path of paths) {
+      const st = await this.store.stat!(path);
+      const old = this.files.get(path);
+      if (!st) {
+        if (old?.isFolder) return null;
+        if (old) removed.push(path);
+        continue;
+      }
+      if (st.isFolder) {
+        if (!old) return null; // a new folder: its contents are unknown
+        continue;
+      }
+      if (old?.isFolder) return null;
+      const entry = { ...st, path };
+      if (!old) {
+        for (let d = dirname(path); d && !this.files.has(d); d = dirname(d)) added.push({ path: d, isFolder: true });
+        added.push(entry);
+      } else {
+        this.files.set(path, entry);
+      }
+      if (isMarkdown(path) && now - (this.recentWrites.get(path) ?? 0) >= 2000) toRead.push(path);
+      else if (!old && isMarkdown(path)) toRead.push(path); // brand-new file: always index it
+    }
+    this.touchFiles();
+    if (!added.length && !removed.length && !toRead.length) return [];
+    return this.applyDiskChanges(added, removed, await this.readMany(toRead));
+  }
+
+  private async refreshAll(forced: Set<string>, rereadAll: boolean): Promise<string[]> {
     const entries = await this.store.list();
     const now = Date.now();
     const seen = new Set<string>();
-    const changed: string[] = [];
+    const added: FileEntry[] = [];
+    const toRead: string[] = [];
     for (const e of entries) {
       const path = normalize(e.path);
       if (!path || isHiddenPath(path)) continue;
       seen.add(path);
       const old = this.files.get(path);
-      const recent = now - (this.recentWrites.get(path) ?? 0) < 2000;
-      this.files.set(path, { ...e, path });
-      if (e.isFolder || !isMarkdown(path)) {
-        if (!old) changed.push(path);
-        continue;
-      }
-      const modified = !old || forced.has(path) || (e.mtime !== undefined && old.mtime !== undefined && e.mtime > old.mtime + 1);
-      if ((modified || !this.content.has(path)) && !recent) {
-        try {
-          const text = await this.store.readText(path);
-          if (text !== this.content.get(path)) {
-            this.content.set(path, text);
-            this.meta.set(path, parseNote(text));
-            changed.push(path);
-            this.emit(old ? 'file-changed' : 'file-created', old ? { path, external: true } : { path });
-          }
-        } catch {
-          /* file vanished between list and read */
+      const entry = { ...e, path };
+      if (!old || old.isFolder !== e.isFolder) {
+        if (old) {
+          // A file became a folder or the other way round: treat as remove + add.
+          this.removeEntries([path]);
         }
+        added.push(entry);
+      } else {
+        this.files.set(path, entry);
+      }
+      if (e.isFolder || !isMarkdown(path)) continue;
+      const recent = now - (this.recentWrites.get(path) ?? 0) < 2000;
+      const modified =
+        rereadAll || !old || forced.has(path) || (e.mtime !== undefined && old.mtime !== undefined && e.mtime > old.mtime + 1);
+      if ((modified || !this.content.has(path)) && (!recent || !old)) toRead.push(path);
+    }
+    const removed = [...this.files.keys()].filter((p) => !seen.has(p));
+    this.touchFiles();
+    return this.applyDiskChanges(added, removed, await this.readMany(toRead));
+  }
+
+  /** Read several notes, in one call when the store supports it. Missing files are left out. */
+  private async readMany(paths: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!paths.length) return out;
+    if (this.store.readTextMany) {
+      for (let i = 0; i < paths.length; i += READ_CHUNK) {
+        const chunk = paths.slice(i, i + READ_CHUNK);
+        const texts = await this.store.readTextMany(chunk);
+        chunk.forEach((p, j) => {
+          const t = texts[j];
+          if (t !== null && t !== undefined) out.set(p, t);
+        });
+      }
+      return out;
+    }
+    for (const p of paths) {
+      try {
+        out.set(p, await this.store.readText(p));
+      } catch {
+        /* file vanished between list and read */
       }
     }
-    for (const p of [...this.files.keys()]) {
-      if (!seen.has(p)) {
-        this.files.delete(p);
-        this.content.delete(p);
-        this.meta.delete(p);
+    return out;
+  }
+
+  /** Apply what changed on disk to the index and tell listeners. */
+  private applyDiskChanges(added: FileEntry[], removed: string[], texts: Map<string, string>): string[] {
+    const changed: string[] = [];
+    const addedPaths = new Set(added.map((e) => e.path));
+    if (removed.length) {
+      // Removing a folder entry also removes everything inside it.
+      const gone = new Set<string>();
+      for (const r of removed) for (const p of this.files.keys()) if (isInside(p, r)) gone.add(p);
+      this.removeEntries([...gone]);
+      for (const p of gone) {
         changed.push(p);
         this.emit('file-deleted', { path: p });
       }
     }
-    if (changed.length) {
-      this.rebuildNames();
-      this.resolveAll();
-      this.emit('index-changed', {});
+    const updated: string[] = [];
+    for (const [path, text] of texts) {
+      if (addedPaths.has(path) || text === this.content.get(path)) continue;
+      if (!this.files.has(path)) continue;
+      this.applyText(path, text);
+      updated.push(path);
     }
+    for (const e of added) {
+      if (!e.isFolder && isMarkdown(e.path)) {
+        const text = texts.get(e.path);
+        if (text === undefined) continue; // could not be read; it will be picked up next time
+        this.setText(e.path, text);
+      }
+      this.addEntry(e);
+      changed.push(e.path);
+      if (!e.isFolder) this.emit('file-created', { path: e.path });
+    }
+    for (const p of updated) {
+      changed.push(p);
+      this.emit('file-changed', { path: p, external: true });
+    }
+    if (changed.length) this.changed();
     return changed;
   }
 
@@ -578,44 +839,129 @@ export class Vault extends Emitter<VaultEvents> {
 
   // ---------------------------------------------------------------- indexing
 
+  private changed() {
+    this.version++;
+    this.emit('index-changed', {});
+  }
+
+  /** Forget cached listings after files were added, removed or updated. */
+  private touchFiles() {
+    this.mdList = null;
+    this.childIndex = null;
+  }
+
+  private setText(path: string, text: string) {
+    this.content.set(path, text);
+    this.foldedText.delete(path);
+    this.meta.set(path, parseNote(text));
+  }
+
+  /** Add one file or folder (its text, if any, must already be set) and update links that may now resolve to it. */
+  private addEntry(entry: FileEntry) {
+    const path = entry.path;
+    const existed = this.files.has(path);
+    if (existed) this.removeNames(path);
+    this.files.set(path, entry);
+    this.touchFiles();
+    this.addNames(path);
+    this.resolveMemo.clear();
+    this.reresolve(this.namesOf(path), this.meta.has(path) ? [path] : []);
+  }
+
+  /** Remove files and folders from the index and update links that pointed to them. */
+  private removeEntries(paths: string[]) {
+    if (!paths.length) return;
+    const keys = new Set<string>();
+    for (const p of paths) {
+      if (!this.files.has(p)) continue;
+      for (const k of this.namesOf(p)) keys.add(k);
+      this.removeNames(p);
+      this.files.delete(p);
+      this.content.delete(p);
+      this.foldedText.delete(p);
+      this.meta.delete(p);
+      this.resolveOne(p); // drops its outgoing links
+    }
+    this.touchFiles();
+    this.resolveMemo.clear();
+    this.reresolve(keys);
+    for (const p of paths) if (!this.backlinkIndex.get(p)?.size) this.backlinkIndex.delete(p);
+  }
+
+  /** Link keys under which other notes could refer to this file. */
+  private namesOf(path: string): string[] {
+    const e = this.files.get(path);
+    if (!e || e.isFolder) return [];
+    const keys = [isMarkdown(path) ? stem(path).toLowerCase() : basename(path).toLowerCase()];
+    for (const a of this.meta.get(path)?.aliases ?? []) keys.push(linkKey(a));
+    return keys;
+  }
+
+  private addNames(path: string) {
+    const e = this.files.get(path);
+    if (!e) return;
+    addTo(this.byLowerPath, path.toLowerCase(), path);
+    if (e.isFolder) return;
+    if (isMarkdown(path)) addTo(this.byStem, stem(path).toLowerCase(), path);
+    else addTo(this.byFileName, basename(path).toLowerCase(), path);
+    for (const a of this.meta.get(path)?.aliases ?? []) addTo(this.byAlias, a.toLowerCase(), path);
+  }
+
+  private removeNames(path: string) {
+    const e = this.files.get(path);
+    if (!e) return;
+    removeFrom(this.byLowerPath, path.toLowerCase(), path);
+    if (e.isFolder) return;
+    if (isMarkdown(path)) removeFrom(this.byStem, stem(path).toLowerCase(), path);
+    else removeFrom(this.byFileName, basename(path).toLowerCase(), path);
+    for (const a of this.meta.get(path)?.aliases ?? []) removeFrom(this.byAlias, a.toLowerCase(), path);
+  }
+
   private rebuildNames() {
-    this.lowerPath.clear();
+    this.byLowerPath.clear();
     this.byStem.clear();
     this.byFileName.clear();
     this.byAlias.clear();
-    const add = (map: Map<string, string[]>, key: string, path: string) => {
-      const list = map.get(key);
-      if (list) list.push(path);
-      else map.set(key, [path]);
-    };
-    for (const f of this.files.values()) {
-      this.lowerPath.set(f.path.toLowerCase(), f.path);
-      if (f.isFolder) continue;
-      if (isMarkdown(f.path)) add(this.byStem, stem(f.path).toLowerCase(), f.path);
-      else add(this.byFileName, basename(f.path).toLowerCase(), f.path);
-    }
-    for (const [path, meta] of this.meta) {
-      for (const a of meta.aliases) add(this.byAlias, a.toLowerCase(), path);
-    }
+    this.resolveMemo.clear();
+    for (const path of this.files.keys()) this.addNames(path);
+  }
+
+  /** Resolve again every note that uses one of these link keys, plus `extra` notes. */
+  private reresolve(keys: Iterable<string>, extra: Iterable<string> = []) {
+    const todo = new Set<string>(extra);
+    for (const k of keys) for (const s of this.linkKeyIndex.get(k) ?? []) todo.add(s);
+    for (const s of todo) this.resolveOne(s);
   }
 
   private resolveAll() {
     this.resolved.clear();
     this.unresolved.clear();
     this.backlinkIndex.clear();
+    this.linkKeyIndex.clear();
+    this.sourceKeys.clear();
     for (const path of this.meta.keys()) this.resolveOne(path, false);
   }
 
+  /** (Re)compute one note's outgoing links. If the note is gone, just forget its links. */
   private resolveOne(path: string, clearOld = true) {
     if (clearOld) {
       for (const target of this.resolved.get(path)?.keys() ?? []) this.backlinkIndex.get(target)?.delete(path);
       this.resolved.delete(path);
       this.unresolved.delete(path);
+      for (const k of this.sourceKeys.get(path) ?? []) {
+        const set = this.linkKeyIndex.get(k);
+        set?.delete(path);
+        if (set && !set.size) this.linkKeyIndex.delete(k);
+      }
+      this.sourceKeys.delete(path);
     }
     const meta = this.meta.get(path);
     if (!meta) return;
+    const keys = new Set<string>();
+    const dir = dirname(path);
     for (const link of meta.links) {
-      const target = this.resolveLink(link.target, path);
+      if (link.target.trim()) for (const k of linkKeysOf(link.target)) keys.add(k);
+      const target = this.resolveLink(link.target, path, dir);
       if (target) {
         bump(this.resolved, path, target);
         let set = this.backlinkIndex.get(target);
@@ -623,6 +969,14 @@ export class Vault extends Emitter<VaultEvents> {
         set.add(path);
       } else if (link.target) {
         bump(this.unresolved, path, link.target);
+      }
+    }
+    if (keys.size) {
+      this.sourceKeys.set(path, [...keys]);
+      for (const k of keys) {
+        let set = this.linkKeyIndex.get(k);
+        if (!set) this.linkKeyIndex.set(k, (set = new Set()));
+        set.add(path);
       }
     }
   }

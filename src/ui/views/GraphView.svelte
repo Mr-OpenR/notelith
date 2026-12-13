@@ -4,7 +4,7 @@
   import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type Simulation, type SimulationNodeDatum } from 'd3-force';
   import { app } from '../state.svelte';
   import { t } from '../../i18n/index.svelte';
-  import { fold } from '../../core/search';
+  import { fold } from '../../core/text';
   import { isMarkdown, stem } from '../../core/path';
 
   let { visible }: { visible: boolean } = $props();

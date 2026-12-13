@@ -89,6 +89,20 @@ export interface FileStore {
   remove(path: string): Promise<void>;
   exists(path: string): Promise<boolean>;
   /**
+   * Optional: details of one file or folder, or null if it does not exist.
+   * Lets the vault check only the paths a file watcher reported instead of
+   * listing the whole folder again.
+   */
+  stat?(path: string): Promise<FileEntry | null>;
+  /**
+   * Optional: read many notes in one call (much faster than one call per
+   * file through the desktop shell). Returns the texts in the same order;
+   * null for a file that could not be read.
+   */
+  readTextMany?(paths: string[]): Promise<(string | null)[]>;
+  /** Optional: where a vault file is on disk, for handing to other apps. */
+  absolutePath?(path: string): string;
+  /**
    * Optional: call `onChange` when files change outside the app.
    * Returns a function that stops watching.
    */

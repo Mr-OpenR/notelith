@@ -66,7 +66,7 @@ class BulletWidget extends WidgetType {
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 
 const WIKI = /!?\[\[([^\[\]\n]+?)\]\]/g;
-const TAG = /(^|[\s(,;:!?"'])(#[\p{L}\p{N}_\-/]+)/gu;
+const TAG = /(^|[\s(,;:!?"'，。、；：！？（）「」『』“”‘’])(#[\p{L}\p{N}_\-/]+)/gu;
 const HIGHLIGHT = /==([^=\n]+)==/g;
 const COMMENT = /%%[\s\S]*?%%/g;
 const BLOCK_ID = /(\s)(\^[A-Za-z0-9-]+)[ \t]*$/gm;

@@ -1,7 +1,7 @@
 {
   "name": "notelith",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Notelith: a free, open-source, local-first Markdown knowledge base.",
   "license": "MIT",
   "author": "Mr.R and the Notelith contributors",
@@ -34,6 +34,7 @@
     "test": "vitest run",
     "licenses": "node scripts/license-check.mjs",
     "notices": "node scripts/gen-notices.mjs",
+    "bench": "vitest run --config bench/vitest.config.ts --silent=false",
     "tauri": "tauri"
   },
   "dependencies": {

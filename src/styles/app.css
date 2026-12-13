@@ -3,7 +3,7 @@
    layout mirrors correctly for right-to-left languages such as Arabic. */
 
 :root {
-  --font-ui: 'Segoe UI', system-ui, -apple-system, 'Segoe UI Arabic', 'Noto Sans Arabic', 'Noto Sans', Roboto, sans-serif;
+  --font-ui: 'Segoe UI', system-ui, -apple-system, 'Segoe UI Arabic', 'Noto Sans Arabic', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', 'Source Han Sans SC', 'Noto Sans', Roboto, sans-serif;
   --font-text: var(--font-ui);
   --font-mono: 'Cascadia Code', 'Cascadia Mono', Consolas, 'SF Mono', ui-monospace, 'DejaVu Sans Mono', monospace;
   --text-size: 16px;
@@ -378,3 +378,13 @@ kbd {
 :root[dir='rtl'] .snippet { text-align: right; }
 .list-item .label, .palette-item > span, .tab .title, .crumbs { unicode-bidi: isolate; }
 :root[dir='rtl'] .flip-rtl { transform: scaleX(-1); }
+
+/* Printing one note (Print / Save as PDF): show only the note, on white paper. */
+#print-root { display: none; }
+@media print {
+  :root.printing body > *:not(#print-root) { display: none !important; }
+  :root.printing #print-root { display: block; color: #000; background: #fff; padding: 0; font-size: 11pt; }
+  :root.printing, :root.printing body { background: #fff !important; overflow: visible !important; height: auto !important; }
+  :root.printing #print-root a { color: inherit; }
+  :root.printing #print-root pre, :root.printing #print-root blockquote, :root.printing #print-root img { break-inside: avoid; }
+}

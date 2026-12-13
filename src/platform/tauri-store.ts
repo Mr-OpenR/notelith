@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: MIT
 // A vault on the user's disk, through the Tauri desktop shell.
-import { exists, mkdir, readDir, readFile, readTextFile, remove, rename, watch, writeFile, writeTextFile } from '@tauri-apps/plugin-fs';
+//
+// Listing and bulk reading go through two native commands (scan_vault and
+// read_text_files in src-tauri/src/lib.rs): one call for the whole vault
+// instead of one call per folder and per note. If those commands are not
+// available, the plain file-system plugin is used instead.
+import { exists, mkdir, readDir, readFile, readTextFile, remove, rename, stat, watch, writeFile, writeTextFile } from '@tauri-apps/plugin-fs';
 import { open } from '@tauri-apps/plugin-dialog';
+import { invoke } from '@tauri-apps/api/core';
 import { normalize } from '../core/path';
 import type { FileEntry, FileStore } from '../core/types';
 
@@ -34,6 +40,42 @@ export class TauriStore implements FileStore {
   }
 
   async list(): Promise<FileEntry[]> {
+    try {
+      return await invoke<FileEntry[]>('scan_vault', { root: this.root });
+    } catch (err) {
+      console.warn('[notelith] fast folder scan unavailable, walking folders instead', err);
+      return this.listSlow();
+    }
+  }
+
+  async readTextMany(paths: string[]): Promise<(string | null)[]> {
+    try {
+      return await invoke<(string | null)[]>('read_text_files', { root: this.root, paths: paths.map(normalize) });
+    } catch (err) {
+      console.warn('[notelith] bulk read unavailable, reading one file at a time', err);
+      return Promise.all(paths.map((p) => this.readText(p).catch(() => null)));
+    }
+  }
+
+  async stat(path: string): Promise<FileEntry | null> {
+    try {
+      const info = await stat(this.abs(path));
+      return info.isDirectory
+        ? { path: normalize(path), isFolder: true }
+        : { path: normalize(path), isFolder: false, mtime: info.mtime ? info.mtime.getTime() : undefined, size: info.size };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Absolute path of a vault file, for handing to other apps. */
+  absolutePath(path: string): string {
+    const abs = this.abs(path);
+    // Windows programs expect backslashes.
+    return /^[A-Za-z]:/.test(this.location) || this.location.includes('\\') ? abs.replace(/\//g, '\\') : abs;
+  }
+
+  private async listSlow(): Promise<FileEntry[]> {
     const out: FileEntry[] = [];
     const walk = async (rel: string): Promise<void> => {
       let entries;

@@ -6,7 +6,8 @@
   import { basename, dirname, extname, isMarkdown, stem } from '../../core/path';
   import Icon from '../Icon.svelte';
   import Editor from './Editor.svelte';
-  import Reader from './Reader.svelte';
+  import type ReaderView from './Reader.svelte';
+  import { loadReader } from './lazy';
   import FileView from './FileView.svelte';
 
   let { tab, visible, paneIndex }: { tab: Tab; visible: boolean; paneIndex: number } = $props();
@@ -18,7 +19,7 @@
   let error = $state<string | null>(null);
   let titleValue = $state(stem(path));
   let editor = $state<ReturnType<typeof Editor> | undefined>();
-  let reader = $state<ReturnType<typeof Reader> | undefined>();
+  let reader = $state<ReturnType<typeof ReaderView> | undefined>();
   let scroller: HTMLDivElement;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingSave = false;
@@ -101,6 +102,7 @@
     const target = tab.target;
     if (nonce === lastNonce || text == null) return;
     if (mode === 'edit' && !editorReady) return;
+    if (mode === 'read' && !reader) return; // the reading view is still loading
     lastNonce = nonce;
     if (!target) {
       if (mode === 'edit' && visible && text === '') tick().then(() => focusTitleOrEditor());
@@ -194,7 +196,9 @@
         <Editor bind:this={editor} {path} initial={text} {onChange} onReady={() => (editorReady = true)} />
       </div>
       {#if mode === 'read'}
-        <Reader bind:this={reader} {path} {text} onToggleTask={toggleTaskLine} />
+        {#await loadReader() then { default: Reader }}
+          <Reader bind:this={reader} {path} {text} onToggleTask={toggleTaskLine} />
+        {/await}
       {/if}
     </div>
   {/if}

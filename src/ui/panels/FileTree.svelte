@@ -62,14 +62,21 @@
     if (f && !f.isFolder) {
       items.push({ label: t('files.openNewTab'), icon: 'plus', action: () => app.openFile(f.path, { where: 'tab' }) });
       items.push({ label: t('files.openRight'), icon: 'split', action: () => app.openFile(f.path, { where: 'right' }) });
-      if (isMarkdown(f.path)) items.push({ label: t('files.copyLink'), icon: 'link', action: () => app.copyLink(f.path) });
+      if (isMarkdown(f.path)) {
+        items.push({ label: t('files.copyLink'), icon: 'link', action: () => app.copyLink(f.path) });
+        items.push({ label: t('files.copyUri'), icon: 'appLink', action: () => app.copyNoteUri(f.path) });
+        items.push({ label: t('files.copyRich'), icon: 'copyRich', action: () => app.copyRichText(f.path) });
+        items.push({ label: t('files.exportHtml'), icon: 'exportFile', action: () => app.exportHtml(f.path) });
+        items.push({ label: t('files.print'), icon: 'print', action: () => app.printNote(f.path) });
+      }
     }
     items.push({ label: t('files.newNoteHere'), icon: 'newNote', action: () => app.createNote(folder) });
     items.push({ label: t('files.newFolderHere'), icon: 'newFolder', action: () => app.createFolderPrompt(folder) });
     if (f) {
       items.push({ label: t('files.rename'), icon: 'edit', action: () => app.renamePrompt(f.path) });
       items.push({ label: t('files.moveTo'), icon: 'move', action: () => app.movePrompt(f.path) });
-      if (app.desktop && !f.isFolder && !isMarkdown(f.path)) items.push({ label: t('note.openExternal'), icon: 'external', action: () => app.openFileExternally(f.path) });
+      if (app.desktop && !f.isFolder) items.push({ label: t('note.openExternal'), icon: 'external', action: () => app.openFileExternally(f.path) });
+      if (app.desktop) items.push({ label: t('files.revealSystem'), icon: 'revealSystem', action: () => app.revealInSystem(f.path) });
       items.push({ label: t('files.delete'), icon: 'trash', danger: true, action: () => app.deletePath(f.path) });
     }
     app.menu = { x: e.clientX, y: e.clientY, items };

@@ -11,6 +11,9 @@
   import Confirm from './modals/Confirm.svelte';
   import Settings from './modals/Settings.svelte';
   import ContextMenu from './ContextMenu.svelte';
+  import { invoke } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
+  import { preloadViews } from './views/lazy';
 
   $effect(() => {
     document.documentElement.dataset.theme = app.dark ? 'dark' : 'light';
@@ -26,12 +29,31 @@
   });
 
   onMount(() => {
-    // Reopen the last vault on start (desktop app only).
-    const last = app.settings.lastVault;
-    if (app.desktop && last) app.openPath(last).catch(() => app.forgetRecent(last));
+    preloadViews();
     const save = () => app.scheduleWorkspaceSave();
     window.addEventListener('beforeunload', save);
-    return () => window.removeEventListener('beforeunload', save);
+    let stopListening: (() => void) | null = null;
+    let closed = false;
+    if (app.desktop) {
+      void (async () => {
+        // Files, folders and notelith:// links handed over by the system or other apps.
+        const take = () => invoke<string[]>('take_launch_args').catch(() => [] as string[]);
+        const first = await take();
+        // Reopen the last vault on start, unless something else was asked for.
+        const last = app.settings.lastVault;
+        const opensVault = first.some((x) => !/^notelith:/i.test(x) || /[?&](vault|path)=/i.test(x));
+        if (last && !opensVault) await app.openPath(last).catch(() => app.forgetRecent(last));
+        await app.handleLaunch(first);
+        const stop = await listen('notelith://launch', async () => app.handleLaunch(await take()));
+        if (closed) stop();
+        else stopListening = stop;
+      })();
+    }
+    return () => {
+      closed = true;
+      stopListening?.();
+      window.removeEventListener('beforeunload', save);
+    };
   });
 
   // Stop the browser's own handling of dropped files outside the editor.
