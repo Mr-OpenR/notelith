@@ -1,5 +1,5 @@
-# Runs on every push to main and on pull requests: tests, type checks, build
-# and the licence allowlist.
+# Runs on every push to main and on pull requests: tests, type checks, build,
+# the licence allowlist, and lint and tests for the Rust shell.
 name: CI
 on:
   push:
@@ -28,6 +28,31 @@ jobs:
         run: set -o pipefail; npm run build 2>&1 | tee "$RUNNER_TEMP/build.log"
       - name: Licence allowlist
         run: set -o pipefail; npm run licenses 2>&1 | tee "$RUNNER_TEMP/licenses.log"
+      - name: Show failure
+        if: failure()
+        run: for f in "$RUNNER_TEMP"/*.log; do .github/scripts/annotate-log.sh "$f"; done
+  rust:
+    runs-on: ubuntu-22.04 # same system packages as release.yml
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - name: Placeholder front end
+        run: mkdir dist # Tauri will not compile without the folder; the check job builds the real one.
+      - name: Clippy
+        working-directory: src-tauri
+        run: set -o pipefail; cargo clippy --locked --all-targets -- -D warnings 2>&1 | tee "$RUNNER_TEMP/clippy.log"
+      - name: Rust tests
+        working-directory: src-tauri
+        run: set -o pipefail; cargo test --locked 2>&1 | tee "$RUNNER_TEMP/rust-test.log"
       - name: Show failure
         if: failure()
         run: for f in "$RUNNER_TEMP"/*.log; do .github/scripts/annotate-log.sh "$f"; done
